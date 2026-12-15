@@ -433,7 +433,7 @@ function restoreSheet() {
 }
 function viewSquad() {
   const out = [];
-  const full = S.squad.players.filter(p => !/^[A-Z]{1,3}$/.test(p.name || ''));
+  const full = S.squad.players.filter(p => !/^[A-Za-z]{1,3}$/.test(p.name || ''));
   if (full.length) out.push(el('div', { class: 'card', style: 'border-color:var(--bad)' }, el('h3', { text: 'Use initials only' }),
     el('p', { class: 'small', style: 'margin:0', text: 'Some players have more than initials saved. Courtside keeps initials only.' }),
     el('button', { class: 'btn primary', onclick: () => { full.forEach(p => p.name = (p.name || '').trim().split(/\s+/).map(w => cleanInitials(w)[0] || '').join('').slice(0, 3) || 'X'); saveSquad(); render(); } }, 'Change them all to initials')));

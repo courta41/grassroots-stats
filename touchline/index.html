@@ -314,6 +314,7 @@ function clockText(m) {
 const minuteOf = t => Math.floor(t / 60) + 1;
 /* football-style minute: stoppage time shows as 25+2' */
 function minLabel(m, t, period) {
+  if (m.quick) return '';
   const end = (period || 1) * m.len * 60;
   if (period && t >= end) return `${period * m.len}+${Math.floor((t - end) / 60) + 1}'`;
   return `${minuteOf(t)}'`;
@@ -348,7 +349,7 @@ function addEvent(m, e, msg) {
 function eventText(m, e) {
   const own = e.goalType === 'Own goal';
   switch (e.type) {
-    case 'goal': return `Goal: ${own ? 'opposition own goal' : pname(e.scorer)}${own ? '' : ` (${e.goalType})`}${e.assist ? `, assist ${pname(e.assist)}` : ''}${e.involved && e.involved.length ? `. Build-up: ${e.involved.map(pshort).join(', ')}` : ''}`;
+    case 'goal': return `Goal: ${own ? 'opposition own goal' : pname(e.scorer)}${own || e.goalType === 'Not recorded' ? '' : ` (${e.goalType})`}${e.assist ? `, assist ${pname(e.assist)}` : ''}${e.involved && e.involved.length ? `. Build-up: ${e.involved.map(pshort).join(', ')}` : ''}`;
     case 'conceded': return `Conceded (${e.goalType})${e.note ? `: ${e.note}` : ''}`;
     case 'sub': { const lab = slotLabel(m, e); return `Sub: ${pname(e.on)} on${e.off ? `, ${pname(e.off)} off` : ''}${lab ? ` (${lab})` : ''}`; }
     case 'swap': { const lu = lineup(m, e.id); const sl = slotsFor(lu.formation); const la = sl.find(s => s.key === e.a), lb = sl.find(s => s.key === e.b);
@@ -483,7 +484,7 @@ function restoreSheet() {
 }
 function viewSquad() {
   const out = [];
-  const full = S.squad.players.filter(p => !/^[A-Z]{1,3}$/.test(p.name || ''));
+  const full = S.squad.players.filter(p => !/^[A-Za-z]{1,3}$/.test(p.name || ''));
   if (full.length) out.push(el('div', { class: 'card', style: 'border-color:var(--bad)' }, el('h3', { text: 'Use initials only' }),
     el('p', { class: 'small', style: 'margin:0', text: `${full.length} player${full.length > 1 ? 's have' : ' has'} more than initials saved. Touchline keeps initials only, so no child's full name is stored.` }),
     el('button', { class: 'btn primary', onclick: () => { full.forEach(p => p.name = toInitials(p.name)); saveSquad(); render(); showToast('Changed to initials.'); } }, 'Change them all to initials')));
@@ -859,12 +860,22 @@ function matchPlayerRows(m) {
   const secs = minutesPlayed(m).secs; for (const x of Object.values(rows)) x.mins = Math.round((secs[x.id] || 0) / 60);
   (m.potm || []).forEach(p => { if (p.player && rows[p.player]) rows[p.player].potm++; });
   const gk0 = m.start.slots.GK; if (m.status === 'ended' && score(m)[1] === 0 && gk0 && rows[gk0]) rows[gk0].cs = 1;
-  return Object.values(rows).filter(x => x.on).sort((a, b) => (b.g + b.a) - (a.g + a.a) || b.g - a.g || b.inv - a.inv);
+  return Object.values(rows).filter(x => x.on || x.g || x.a || x.potm).sort((a, b) => (b.g + b.a) - (a.g + a.a) || b.g - a.g || b.inv - a.inv);
 }
 function report(m) {
   const [a, b] = score(m), us = S.squad.teamName || 'Us';
   const head = m.venue === 'H' ? `${us} ${a}–${b} ${m.opponent}` : `${m.opponent} ${b}–${a} ${us}`;
   const lines = [`${head} (${m.comp || m.format}, ${fmtDate(m.date)})`];
+  if (m.quick) {
+    const count = list => Object.entries(list.reduce((o, k) => (o[k] = (o[k] || 0) + 1, o), {})).map(([k, v]) => v > 1 ? `${k} ${v}` : k).join(', ');
+    const gl = m.events.filter(e => e.type === 'goal');
+    if (gl.length) lines.push('Scorers: ' + count(gl.map(e => e.scorer ? pname(e.scorer) : 'own goal')));
+    const al = gl.filter(e => e.assist).map(e => pname(e.assist));
+    if (al.length) lines.push('Assists: ' + count(al));
+    const pk = (m.potm || []).filter(p => p.player);
+    if (pk.length) lines.push('Player of the match: ' + pk.map(p => `${pname(p.player)} (${p.label})`).join(', '));
+    return lines.join('\n');
+  }
   const goals = m.events.filter(e => e.type === 'goal');
   if (goals.length) lines.push('Goals: ' + goals.map(e => e.goalType === 'Own goal' ? `OG ${minLabel(m, e.t, e.period)}` : `${pname(e.scorer)} ${minLabel(m, e.t, e.period)} (${e.goalType.toLowerCase()}${e.assist ? `, assist ${pshort(e.assist)}` : ''})`).join('; '));
   const con = m.events.filter(e => e.type === 'conceded');
@@ -876,7 +887,7 @@ function report(m) {
   const sq = matchPlayerRows(m).map(r => pshort(r.id));
   const potm = (m.potm || []).filter(p => p.player);
   if (potm.length) lines.push('Player of the match: ' + potm.map(p => `${pname(p.player)} (${p.label})`).join(', '));
-  if (sq.length) lines.push(`Squad: ${sq.join(', ')}`);
+  if (sq.length && !m.quick) lines.push(`Squad: ${sq.join(', ')}`);
   return lines.join('\n');
 }
 /* ----- commentary report for coaches ----- */
@@ -1118,8 +1129,9 @@ function eventsCsv(m) {
 }
 function viewSummary(m) {
   const out = [scoreboard(m), potmCard(m)];
+  if (m.quick) out.push(el('div', { class: 'card' }, el('p', { class: 'small', style: 'margin:0', text: 'Result only: added after the match, so there is no line-up, minutes or goal times. Goals and assists still count in the season stats.' })));
   const kind = S.reportType === 'commentary' ? 'commentary' : 'summary';
-  const txt = kind === 'commentary' ? commentaryText(m) : report(m);
+  const txt = kind === 'commentary' && !m.quick ? commentaryText(m) : report(m);
   const ta = el('textarea', { id: 'report', rows: kind === 'commentary' ? 16 : 6, readonly: true, style: 'resize:vertical;font-size:14px' }); ta.value = txt;
   out.push(el('div', { class: 'card' }, el('h3', { text: 'Match report for WhatsApp' }),
     chipGroup(['summary', 'commentary'], kind, v => { S.reportType = v; lsSet('tl.reportType', v); render(); }, v => v === 'summary' ? 'Quick summary' : 'Commentary for coaches'),
@@ -1130,9 +1142,9 @@ function viewSummary(m) {
     } }, 'Copy report')));
   const rows = matchPlayerRows(m);
   const tbl = el('table', {}, el('thead', {}, el('tr', {}, ...['Player', 'Mins', 'G', 'A', 'Shots', 'On tgt', 'Won', 'Build-up'].map(x => el('th', { text: x })))),
-    el('tbody', {}, rows.map(r => el('tr', {}, el('td', {}, pname(r.id), r.potm ? ' ★' : '', r.start ? '' : el('span', { class: 'small muted', text: ' (sub)' })), el('td', { text: r.mins }), el('td', { class: 'strong', text: r.g }), el('td', { class: 'strong', text: r.a }), el('td', { text: r.sh }), el('td', { text: r.ot }), el('td', { text: r.w }), el('td', { text: r.inv })))));
+    el('tbody', {}, rows.map(r => el('tr', {}, el('td', {}, pname(r.id), r.potm ? ' ★' : '', r.start || m.quick ? '' : el('span', { class: 'small muted', text: ' (sub)' })), el('td', { text: r.mins }), el('td', { class: 'strong', text: r.g }), el('td', { class: 'strong', text: r.a }), el('td', { text: r.sh }), el('td', { text: r.ot }), el('td', { text: r.w }), el('td', { text: r.inv })))));
   out.push(el('div', { class: 'card' }, el('h3', { text: 'Player stats' }), el('div', { class: 'tbl' }, tbl)));
-  out.push(...analysisCards(m));
+  if (!m.quick) out.push(...analysisCards(m));
   const dl = el('button', { class: 'btn block', hidden: true, onclick: async () => {
     const d = await window.claude?.use?.('downloads').catch(() => null);
     if (!d) return;
@@ -1152,7 +1164,7 @@ function viewSummary(m) {
     el('div', { class: 'grow' }, el('div', { style: 'font-weight:600', text: `${x.venue === 'H' ? 'Home' : 'Away'}${x.comp ? ' · ' + x.comp : ''}` }), el('div', { class: 'small muted', text: fmtDate(x.date) })),
     el('span', { class: 'score', style: 'font-size:20px', text: score(x).join('–') }), el('span', { class: 'pill ' + result(x).toLowerCase(), text: result(x) }))))));
   const lu0 = slotsFor(m.start.formation);
-  out.push(el('div', { class: 'card' }, el('h3', { text: `Starting line-up · ${m.start.formation}` }), pitchEl(lu0, m.start.slots, () => false, () => {}, m.opponent)));
+  if (!m.quick) out.push(el('div', { class: 'card' }, el('h3', { text: `Starting line-up · ${m.start.formation}` }), pitchEl(lu0, m.start.slots, () => false, () => {}, m.opponent)));
   out.push(statsCard(m, false));
   out.push(timelineCard(m, false));
   const del = el('button', { class: 'btn ghost block', style: 'color:var(--bad)', onclick: async () => {
@@ -1308,6 +1320,7 @@ function viewSeason() {
   const typesFor = {}, typesAg = {}, forms = {};
   for (const m of ms) {
     const [a, b] = score(m); gf += a; ga += b; a > b ? w++ : a < b ? l++ : d++;
+    if (m.quick) continue;
     let f = m.start.formation;
     for (const e of m.events) {
       if (e.type === 'formation') f = e.formation;
